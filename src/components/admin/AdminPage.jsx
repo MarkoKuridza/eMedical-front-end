@@ -5,7 +5,7 @@ import {
     Typography, Button, Dialog, DialogTitle, DialogContent, DialogActions,
     TextField, MenuItem, Select, InputLabel, FormControl,
     Table, TablePagination, TableSortLabel, TableBody, TableCell, TableContainer, TableHead, TableRow,
-    Paper, IconButton, Tooltip, Chip, Card, CardContent, Grid,
+    Paper, IconButton, Tooltip, Chip, Card, CardContent, Grid, Autocomplete
 } from "@mui/material";
 import { DatePicker } from "@mui/x-date-pickers/DatePicker";
 import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
@@ -13,11 +13,13 @@ import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import dayjs from "dayjs";
 import "dayjs/locale/bs";
 import {
-    PieChart,
-    Pie,
-    Cell,
-    Tooltip as ChartTooltip,
+    BarChart,
+    Bar,
+    XAxis,
+    YAxis,
+    CartesianGrid,
     Legend,
+    Tooltip as ChartTooltip,
     ResponsiveContainer,
 } from "recharts";
 import DeleteIcon from "@mui/icons-material/Delete";
@@ -33,7 +35,7 @@ import {
     updateDoctor, updateNurse, updatePatient, updateTeam,
     deleteDoctor, deleteNurse, deletePatient, deleteTeam,
 } from "../../services/adminService";
-import { getAppointmentsByDate } from "../../services/appointmentService";
+import { getAppointmentsByFilters } from "../../services/appointmentService";
 
 const VIEWS = { SUMMARY: "summary", DOCTORS: "doctors", NURSES: "nurses", PATIENTS: "patients", TEAMS: "teams" };
 const navItems = [
@@ -82,9 +84,9 @@ const STATUS_COLORS = {
     IN_PROGRESS: "#9c27b0",
     PENDING_NURSE_COMPLETION: "#0288d1",
     COMPLETED: "#2e7d32",
-    CANCELED: "#d32f2f",
+    CANCELED: "#a32e2e",
     ARRIVED: "#00897b",
-    EMERGENCY: "#c62828",
+    EMERGENCY: "#f80000",
 };
 
 const STATUS_LABELS = {
@@ -98,133 +100,445 @@ const STATUS_LABELS = {
     EMERGENCY: "Hitni slučaj",
 };
 
-function AppointmentPieChart() {
+
+function AppointmentChart({ doctors, nurses, patients, teams }) {
+
     const [startDate, setStartDate] = useState(
-        `${new Date().getFullYear()}-01-01`
+        dayjs().startOf("year")
     );
+
+    const [endDate, setEndDate] = useState(dayjs());
+
+    const [category, setCategory] = useState("");
+    const [selectedPerson, setSelectedPerson] = useState(null);
+
     const [appointments, setAppointments] = useState([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
+    const [searched, setSearched] = useState(false);
 
-    const fetchAppointments = useCallback(async () => {
-        if (!startDate) return;
+    const categories = [
+        { value: "doctor", label: "Doktor" },
+        { value: "nurse", label: "Medicinska sestra" },
+        { value: "patient", label: "Pacijent" },
+        { value: "team", label: "Tim" }
+    ];
+
+    const getOptions = () => {
+        switch (category) {
+            case "doctor":
+                return doctors;
+            case "nurse":
+                return nurses;
+            case "patient":
+                return patients;
+            case "team":
+                return teams;
+            default:
+                return [];
+        }
+    };
+
+    const getOptionId = (option) => {
+        return category === "team"
+            ? option.teamId
+            : option.id;
+    };
+
+    const getOptionLabel = (option) => {
+        if (category === "team") {
+            return option.teamName || "";
+        }
+
+        return `${option.firstName || ""} ${option.lastName || ""} (${option.jmb || ""})`.trim();
+    };
+
+    const filterOptions = (options, { inputValue }) => {
+        const search = inputValue.toLowerCase().trim();
+
+        if (!search) return options;
+
+        return options.filter(option => {
+
+            if (category === "team") {
+                return option.teamName
+                    ?.toLowerCase()
+                    .includes(search);
+            }
+
+            const firstName = option.firstName?.toLowerCase() || "";
+            const lastName = option.lastName?.toLowerCase() || "";
+            const fullName = `${firstName} ${lastName}`;
+            const jmb = String(option.jmb || "").toLowerCase();
+
+            return (
+                firstName.includes(search) ||
+                lastName.includes(search) ||
+                fullName.includes(search) ||
+                jmb.includes(search)
+            );
+        });
+    };
+
+    const handleCategoryChange = (event) => {
+        setCategory(event.target.value);
+        setSelectedPerson(null);
+    };
+
+    const fetchAppointments = async () => {
+
+        if (!startDate || !endDate) {
+            setError("Početni i završni datum su obavezni.");
+            return;
+        }
+
+        if (!startDate.isValid() || !endDate.isValid()) {
+            setError("Odaberite ispravne datume.");
+            return;
+        }
+
+        if (startDate.isAfter(endDate, "day")) {
+            setError("Početni datum ne može biti nakon završnog datuma.");
+            return;
+        }
+
+        if (category && !selectedPerson) {
+            setError("Odaberite osobu ili tim.");
+            return;
+        }
 
         setLoading(true);
         setError("");
 
+        const filters = {
+            startDate: startDate.format("YYYY-MM-DD"),
+            endDate: endDate.format("YYYY-MM-DD"),
+
+            doctorId: category === "doctor"
+                ? getOptionId(selectedPerson) : null,
+
+            nurseId: category === "nurse"
+                ? getOptionId(selectedPerson) : null,
+
+            patientId: category === "patient"
+                ? getOptionId(selectedPerson) : null,
+
+            teamId: category === "team"
+                ? getOptionId(selectedPerson) : null
+        };
+
         try {
-            const data = await getAppointmentsByDate(startDate);
+            const data = await getAppointmentsByFilters(filters);
+
             setAppointments(Array.isArray(data) ? data : []);
+            setSearched(true);
+
         } catch (err) {
-            setError(err.message || "Greška pri učitavanju termina.");
+            setError(
+                err.response?.data?.message ||
+                err.message ||
+                "Greška pri učitavanju termina."
+            );
+
+            setAppointments([]);
+            setSearched(false);
+
         } finally {
             setLoading(false);
         }
-    }, [startDate]);
+    };
 
     useEffect(() => {
         fetchAppointments();
-    }, [fetchAppointments]);
+    }, []);
+
+    const resetFilters = () => {
+        setStartDate(dayjs().startOf("year"));
+        setEndDate(dayjs());
+
+        setCategory("");
+        setSelectedPerson(null);
+
+        setAppointments([]);
+        setError("");
+        setSearched(false);
+    };
 
     const chartData = Object.entries(
         appointments.reduce((counts, appointment) => {
+
+            const date = dayjs(appointment.appointmentDate).format("DD.MM.YYYY");
             const status = appointment.appointmentStatus;
 
+            if (!counts[date]) {
+                counts[date] = { date };
+            }
+
             if (status) {
-                counts[status] = (counts[status] || 0) + 1;
+                counts[date][status] =
+                    (counts[date][status] || 0) + 1;
             }
 
             return counts;
+
         }, {})
-    ).map(([status, count]) => ({
-        name: STATUS_LABELS[status] || status,
-        status,
-        value: count,
-    }));
+    )
+    .map(([date, values]) => values)
+    .sort((a, b) =>
+        dayjs(a.date, "DD.MM.YYYY").valueOf() -
+        dayjs(b.date, "DD.MM.YYYY").valueOf()
+    );
+
+    const chartStatuses = Object.keys(STATUS_LABELS);
 
     return (
         <Card sx={{ mt: 4 }}>
             <CardContent>
-                <Typography variant="h6" mb={2}>
-                    Statistika termina po statusu
+
+                <Typography variant="h6" fontWeight={600} mb={3}>
+                    Statistika termina
+                </Typography>
+
+                <Typography fontWeight={600} mb={2}>
+                    Period pretrage
                 </Typography>
 
                 <LocalizationProvider
                     dateAdapter={AdapterDayjs}
                     adapterLocale="bs"
                 >
-                    <DatePicker
-                        label="Početni datum"
-                        format="DD.MM.YYYY"
-                        value={startDate ? dayjs(startDate) : null}
-                        onChange={(newValue) => {
-                            if (newValue && newValue.isValid()) {
-                                setStartDate(newValue.format("YYYY-MM-DD"));
-                            } else if (newValue === null) {
-                                setStartDate("");
-                            }
-                        }}
-                        slotProps={{
-                            textField: {
-                                size: "small",
-                                sx: { mb: 3, minWidth: 220 },
-                            },
-                        }}
-                    />
+                    <Grid container spacing={2} mb={3}>
+
+                        <Grid item xs={12} sm={6}>
+                            <DatePicker
+                                label="Od datuma"
+                                format="DD.MM.YYYY"
+                                value={startDate}
+                                onChange={setStartDate}
+                                slotProps={{
+                                    textField: {
+                                        fullWidth: true,
+                                        size: "small"
+                                    }
+                                }}
+                            />
+                        </Grid>
+
+                        <Grid item xs={12} sm={6}>
+                            <DatePicker
+                                label="Do datuma"
+                                format="DD.MM.YYYY"
+                                value={endDate}
+                                minDate={startDate || undefined}
+                                onChange={setEndDate}
+                                slotProps={{
+                                    textField: {
+                                        fullWidth: true,
+                                        size: "small"
+                                    }
+                                }}
+                            />
+                        </Grid>
+
+                    </Grid>
                 </LocalizationProvider>
 
-                <Typography variant="h4" fontWeight={700} mb={2}>
-                    Ukupno termina: {appointments.length}
+                <Typography fontWeight={600} mb={2}>
+                    Dodatni kriterij pretrage
                 </Typography>
 
-                {loading && <Typography>Učitavanje...</Typography>}
+                <Grid container spacing={2}>
+
+                    <Grid item xs={12} sx={{width: "10%"}} md={6}>
+                        <TextField
+                            select
+                            fullWidth
+                            size="small"
+                            label="Kategorija"
+                            value={category}
+                            onChange={handleCategoryChange}
+                        >
+                            <MenuItem value="">
+                                Bez dodatnog filtera
+                            </MenuItem>
+
+                            {categories.map(item => (
+                                <MenuItem
+                                    key={item.value}
+                                    value={item.value}
+                                >
+                                    {item.label}
+                                </MenuItem>
+                            ))}
+                        </TextField>
+                    </Grid>
+
+                    {category && (
+                        <Grid item xs={12} sx={{width: "27%"}} md={6}>
+                            <Autocomplete
+                                key={category}
+                                options={getOptions()}
+                                value={selectedPerson}
+                                onChange={(event, newValue) => {
+                                    setSelectedPerson(newValue);
+                                }}
+                                getOptionLabel={getOptionLabel}
+                                filterOptions={filterOptions}
+                                isOptionEqualToValue={(option, value) =>
+                                    getOptionId(option) === getOptionId(value)
+                                }
+                                noOptionsText="Nema rezultata"
+                                renderOption={(props, option) => (
+                                    <li {...props} key={getOptionId(option)}>
+                                        <Box>
+                                            <Typography variant="body2">
+                                                {getOptionLabel(option)}
+                                            </Typography>
+
+                                            {category !== "team" && (
+                                                <Typography
+                                                    variant="caption"
+                                                    color="text.secondary"
+                                                >
+                                                    JMB: {option.jmb}
+                                                </Typography>
+                                            )}
+                                        </Box>
+                                    </li>
+                                )}
+                                renderInput={(params) => (
+                                    <TextField
+                                        {...params}
+                                        size="small"
+                                        label={
+                                            categories.find(
+                                                c => c.value === category
+                                            )?.label
+                                        }
+                                        placeholder={
+                                            category === "team"
+                                                ? "Pretraži tim..."
+                                                : "Ime, prezime ili JMB..."
+                                        }
+                                    />
+                                )}
+                            />
+                        </Grid>
+                    )}
+
+                </Grid>
+
+                <Box display="flex" gap={2} mt={3} mb={3}>
+
+                    <Button
+                        variant="contained"
+                        onClick={fetchAppointments}
+                        disabled={loading}
+                    >
+                        {loading ? "Učitavanje..." : "Pretraži"}
+                    </Button>
+
+                    <Button
+                        variant="outlined"
+                        color="secondary"
+                        onClick={resetFilters}
+                        disabled={loading}
+                    >
+                        Resetuj
+                    </Button>
+
+                </Box>
 
                 {error && (
-                    <Typography color="error">{error}</Typography>
-                )}
-
-                {!loading && !error && chartData.length === 0 && (
-                    <Typography color="text.secondary">
-                        Nema termina za odabrani datum.
+                    <Typography color="error" mb={2}>
+                        {error}
                     </Typography>
                 )}
 
-                {!loading && !error && chartData.length > 0 && (
-                    <Box sx={{ width: "100%", height: 400, minWidth: 0 }}>
-                        <ResponsiveContainer width="100%" height="100%">
-                            <PieChart>
-                                <Pie
-                                    data={chartData}
-                                    dataKey="value"
-                                    nameKey="name"
-                                    cx="50%"
-                                    cy="50%"
-                                    outerRadius={120}
-                                    label={({ name, value }) =>
-                                        `${name}: ${value}`
-                                    }
-                                >
-                                    {chartData.map((entry) => (
-                                        <Cell
-                                            key={entry.status}
-                                            fill={
-                                                STATUS_COLORS[entry.status] ||
-                                                "#757575"
-                                            }
-                                        />
-                                    ))}
-                                </Pie>
-
-                                <ChartTooltip />
-                                <Legend />
-                            </PieChart>
-                        </ResponsiveContainer>
+                {loading && (
+                    <Box display="flex" justifyContent="center" p={4}>
+                        <Typography>
+                            Učitavanje termina...
+                        </Typography>
                     </Box>
                 )}
+
+                {!loading && searched && !error && (
+                    <>
+                        <Typography
+                            variant="h4"
+                            fontWeight={700}
+                            mb={3}
+                        >
+                            Ukupno termina: {appointments.length}
+                        </Typography>
+
+                        <Typography variant="h6" mb={2}>
+                            Broj termina po statusu
+                        </Typography>
+
+                        {chartData.length === 0 ? (
+                            <Typography color="text.secondary">
+                                Nema termina za odabrane kriterije.
+                            </Typography>
+                        ) : (
+                            <Box sx={{ width: "100%", height: 450, minWidth: 0 }}>
+                            <ResponsiveContainer width="100%" height="100%">
+                                <BarChart
+                                    data={chartData}
+                                    margin={{
+                                        top: 20,
+                                        right: 20,
+                                        left: 10,
+                                        bottom: 60
+                                    }}
+                                >
+                                <CartesianGrid strokeDasharray="3 3" />
+
+                                <XAxis
+                                    dataKey="date"
+                                    angle={-35}
+                                    textAnchor="end"
+                                    interval="preserveStartEnd"
+                                    height={75}
+                                    tick={{ fontSize: 11 }}
+                                />
+
+                                <YAxis
+                                    allowDecimals={false}
+                                    label={{
+                                        value: "Broj termina",
+                                        angle: -90,
+                                        position: "insideLeft"
+                                    }}
+                                />
+
+                                    <ChartTooltip />
+
+                                    <Legend />
+
+                                    {chartStatuses.map(status => (
+                                        <Bar
+                                            key={status}
+                                            dataKey={status}
+                                            name={STATUS_LABELS[status]}
+                                            stackId="appointments"
+                                            fill={STATUS_COLORS[status] || "#757575"}
+                                        />
+                                    ))}
+
+                                </BarChart>
+                            </ResponsiveContainer>
+                        </Box>
+                        )}
+                    </>
+                )}
+
             </CardContent>
         </Card>
     );
 }
+
 
 //Summary
 function SummaryView({ summary, doctors, nurses, patients, teams }) {
@@ -252,7 +566,12 @@ function SummaryView({ summary, doctors, nurses, patients, teams }) {
                 ))}
             </Grid>
 
-            <AppointmentPieChart />
+            <AppointmentChart
+                doctors={doctors}
+                nurses={nurses}
+                patients={patients}
+                teams={teams}
+            />
 
             <Typography variant="h6" mt={4} mb={1}>Timovi i sastav</Typography>
             <TableContainer component={Paper}>

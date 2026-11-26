@@ -1,5 +1,5 @@
 import api from "../api/api";
-
+import dayjs from 'dayjs';
 
 export const getAppointments = async () => {
     const response = await api.get("/api/appointment/appointments")
@@ -40,7 +40,18 @@ export const startAppointment = async (id) => {
     return response.data;
 }
 
-export const getAppointmentsByDate = async (startDate) => {
-    const response = await api.get(`/api/appointment/all-appointments-time`, { params: { start: startDate}});
+export const getAppointmentsByFilters = async (filters) => {
+    const response = await api.post(
+        `/api/appointment/all-appointments-time`,
+        {
+            doctorId: filters.doctorId,
+            nurseId: filters.nurseId,
+            patientId: filters.patientId,
+            teamId: filters.teamId,
+            start: `${filters.startDate}T00:00:00`,
+            end: `${dayjs(filters.endDate).add(1, "day").format("YYYY-MM-DD")}T00:00:00`
+        }
+    );
+
     return response.data;
-}
+};
